@@ -66,6 +66,7 @@ public class WindowEngine {
 
   public interface Delegate {
     public void setClipboardText(WindowEngine windowEngine, String clipboardText);
+    public void onWindowReady(WindowEngine windowEngine, Window window);
     public void onWindowClose(WindowEngine windowEngine, Window window);
     public void onZoomChanged(WindowEngine windowEngine, float uiZoom);
     public void onContentScaleChanged(WindowEngine windowEngine, Window window, float contentScaleX, float contentScaleY);
@@ -168,7 +169,7 @@ public class WindowEngine {
   private Window focusedWindow;
 
   private volatile boolean showAltWindow;
-  private final AtomicBoolean needsAltVisibilityUpdate = new AtomicBoolean(true);
+  private final AtomicBoolean needsAltVisibilityUpdate = new AtomicBoolean(false);
 
   private volatile MouseCursor mouseCursor = null;
   private final AtomicBoolean needsCursorUpdate = new AtomicBoolean(false);
@@ -179,7 +180,7 @@ public class WindowEngine {
   private float uiZoom = 1;
 
   private boolean ignoreClipboardError = false;
-  private final AtomicBoolean setWindowSizeLimits = new AtomicBoolean(true);
+  private final AtomicBoolean setWindowSizeLimits = new AtomicBoolean(false);
 
   final InputDispatch inputDispatch = new InputDispatch(this);
 
@@ -251,8 +252,6 @@ public class WindowEngine {
     // Create windows
     this.focusedWindow = this.mainWindow = new MainWindow();
     this.altWindow = new AltWindow();
-    // Hide until we are loaded and confirmed visible
-    this.altWindow.hide();
 
     // Set UI Zoom bounds based upon content scaling
     _updateUIZoomRange();
@@ -417,29 +416,32 @@ public class WindowEngine {
     // Okay now we're into the real polling loop!
     while (!glfwWindowShouldClose(this.mainWindow.handle)) {
       // Update window visibility
-      if (this.needsAltVisibilityUpdate.compareAndSet(true, false)) {
+      if (this.needsAltVisibilityUpdate.getAndSet(false)) {
         if (this.showAltWindow) {
           this.altWindow.show();
+          this.delegate.onWindowReady(this, this.altWindow);
         } else {
           this.altWindow.hide();
         }
       }
 
       // Update window size limits
-      if (this.setWindowSizeLimits.compareAndSet(true, false)) {
+      if (this.setWindowSizeLimits.getAndSet(false)) {
         this.mainWindow.setSizeLimits();
-        this.altWindow.setSizeLimits();
+        if (this.altWindow.isRealized()) {
+          this.altWindow.setSizeLimits();
+        }
       }
 
       // Poll for input events
       this.inputDispatch.poll();
 
       // Update mouse cursor if needed
-      if (this.needsCursorUpdate.compareAndSet(true, false)) {
+      if (this.needsCursorUpdate.getAndSet(false)) {
         final MouseCursor mc = this.mouseCursor;
         glfwSetCursor(this.mainWindow.handle, (mc != null) ? mc.handle : 0);
       }
-      if (this.needsCursorUpdateAlt.compareAndSet(true, false)) {
+      if (this.altWindow.isRealized() && this.needsCursorUpdateAlt.getAndSet(false)) {
         final MouseCursor mc = this.mouseCursorAlt;
         glfwSetCursor(this.altWindow.handle, (mc != null) ? mc.handle : 0);
       }
@@ -484,7 +486,9 @@ public class WindowEngine {
 
     // Free the window callbacks and destroy the windows
     GLX.log("Destroying main thread GLFW windows...");
-    this.altWindow.destroy();
+    if (this.altWindow.isRealized()) {
+      this.altWindow.destroy();
+    }
     this.mainWindow.destroy();
 
     // Terminate GLFW and free the error callback
@@ -503,8 +507,10 @@ public class WindowEngine {
    */
   public abstract class Window extends LXPreferences.WindowSettings {
 
+    private final String title;
+
     // GLFW handle
-    final long handle;
+    volatile long handle = NULL;
 
     // Preferences key for saving
     private final LXPreferences.Window key;
@@ -541,19 +547,26 @@ public class WindowEngine {
 
       this.key = key;
       this.baseViewId = baseViewId;
-      GLX.log("Creating window " + this.key);
+      this.title = title;
 
       // Initialize size & position from preferences and current monitors
       locate();
+    }
+
+    protected void realize() {
+      GLX.log("Creating window " + this.key);
 
       // Create GLFW window
-      this.handle = create(title);
+      this.handle = create(this.title);
 
       // Detect content scale from framebuffer size and window size
       initContentScale();
 
       // Register GLFW callbacks
       registerCallbacks();
+
+      // Set window size limits
+      setSizeLimits();
     }
 
     public final boolean isMain() {
@@ -650,6 +663,7 @@ public class WindowEngine {
       if (handle == NULL) {
         throw new RuntimeException("Failed to create the GLFW window");
       }
+      GLX.log("  handle: " + handle);
 
       try (MemoryStack stack = MemoryStack.stackPush()) {
         // Note: if a target monitor was found, size+position have already been adjusted to be compatible
@@ -898,9 +912,14 @@ public class WindowEngine {
     public abstract short getFrameBuffer();
 
     protected void destroy() {
-      GLX.log("  destroying window " + this.key);
+      if (this.handle == NULL) {
+        GLX.error(new Exception("Called Window.destroy() on non-realized window: " + this.key));
+        return;
+      }
+      GLX.log("  destroying window " + this.key + " " + this.handle);
       glfwFreeCallbacks(this.handle);
       glfwDestroyWindow(this.handle);
+      this.handle = NULL;
     }
 
   }
@@ -913,6 +932,7 @@ public class WindowEngine {
 
     private MainWindow() {
       super(LXPreferences.Window.MAIN, BASE_VIEW_ID_MAIN, flags.windowTitle);
+      realize();
     }
 
     @Override
@@ -938,6 +958,10 @@ public class WindowEngine {
       super(LXPreferences.Window.ALT, BASE_VIEW_ID_ALT, "Composition");
     }
 
+    public boolean isRealized() {
+      return this.handle != NULL;
+    }
+
     @Override
     protected int getMinWidth() {
       return MIN_WINDOW_WIDTH_ALT;
@@ -950,12 +974,12 @@ public class WindowEngine {
 
     private void show() {
       assertMainThread();
-      glfwShowWindow(this.handle);
+      realize();
     }
 
     private void hide() {
       assertMainThread();
-      glfwHideWindow(this.handle);
+      destroy();
     }
 
     // BGFX frame buffer for secondary window

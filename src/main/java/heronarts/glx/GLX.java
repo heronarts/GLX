@@ -172,7 +172,11 @@ public class GLX extends LX {
 
     // Toggle visibility of timeline window
     this.engine.showCompositionWindow.addListener(this.compositionWindowListener = p -> {
-      windowEngine.showAltWindow(this.engine.showCompositionWindow.isOn());
+      if (this.engine.showCompositionWindow.isOn()) {
+        windowEngine.showAltWindow(true);
+      } else {
+        this.bgfx.destroyFramebufferAlt.set(true);
+      }
     });
   }
 
@@ -195,6 +199,14 @@ public class GLX extends LX {
         } else if (window.isAlt()) {
           engine.addTask(() -> engine.showCompositionWindow.setValue(false));
         }
+      }
+    }
+
+    @Override
+    public void onWindowReady(WindowEngine windowEngine, WindowEngine.Window window) {
+      if (window.isAlt()) {
+        bgfx.altWindowReady = true;
+        bgfx.resizeFramebufferAlt.set(true);
       }
     }
 

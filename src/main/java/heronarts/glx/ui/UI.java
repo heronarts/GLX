@@ -1306,13 +1306,19 @@ public class UI {
     double deltaMs = nowMillis - this.lastMillis;
     this.lastMillis = nowMillis;
 
+    final boolean hasAltWindow = lx.windowEngine.altWindow.getFrameBuffer() != BGFX_INVALID_HANDLE;
+
     // Run loop tasks through the UI tree
     this.root.loop(deltaMs);
-    this.rootAlt.loop(deltaMs);
+    if (hasAltWindow) {
+      this.rootAlt.loop(deltaMs);
+    }
 
     // Draw UIRoot object
     this.root.draw();
-    this.rootAlt.draw();
+    if (hasAltWindow) {
+      this.rootAlt.draw();
+    }
 
     endDraw();
 
@@ -1332,12 +1338,19 @@ public class UI {
   }
 
   private UIRoot getRoot(long window) {
+    return getRoot(window, true);
+  }
+
+  private UIRoot getRoot(long window, boolean fail) {
     if (window == lx.windowEngine.mainWindow.getHandle()) {
       return this.root;
     } else if (window == lx.windowEngine.altWindow.getHandle()) {
       return this.rootAlt;
     }
-    throw new IllegalArgumentException("Unknown window handle: " + window);
+    if (fail) {
+      throw new IllegalArgumentException("Unknown window handle: " + window);
+    }
+    return null;
   }
 
   public UIRoot getRoot(Window window) {
@@ -1370,7 +1383,11 @@ public class UI {
   }
 
   public void mouseEvent(MouseEvent mouseEvent) {
-    final UIRoot root = getRoot(mouseEvent.window);
+    final UIRoot root = getRoot(mouseEvent.window, false);
+    if (root == null) {
+      GLX.error("Ignoring mouseEvent for unknown window: " + mouseEvent.window);
+      return;
+    }
     switch (mouseEvent.getAction()) {
       case SCROLL -> root.mouseScroll(mouseEvent, mouseEvent.x, mouseEvent.y, mouseEvent.dx, mouseEvent.dy);
       case PRESS -> root.mousePressed(mouseEvent, mouseEvent.x, mouseEvent.y);
@@ -1381,9 +1398,14 @@ public class UI {
   }
 
   public void keyEvent(KeyEvent keyEvent) {
+    final UIRoot root = getRoot(keyEvent.window, false);
+    if (root == null) {
+      GLX.error("Ignoring keyEvent for unknown window: " + keyEvent.window);
+      return;
+    }
+
     _engineThreadDefaultKeyEvent(keyEvent);
 
-    final UIRoot root = getRoot(keyEvent.window);
     final char keyChar = keyEvent.getKeyChar();
     final int keyCode = keyEvent.getKeyCode();
     switch (keyEvent.getAction()) {

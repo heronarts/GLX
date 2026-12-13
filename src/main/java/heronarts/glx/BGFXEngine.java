@@ -69,9 +69,11 @@ public class BGFXEngine {
 
   final AtomicBoolean resizeFramebuffer = new AtomicBoolean(false);
   final AtomicBoolean resizeFramebufferAlt = new AtomicBoolean(false);
+  final AtomicBoolean destroyFramebufferAlt = new AtomicBoolean(false);
   final AtomicBoolean resizeUI = new AtomicBoolean(false);
   final AtomicBoolean resizeUIAlt = new AtomicBoolean(false);
 
+  volatile boolean altWindowReady = false;
   volatile boolean hasFailed = false;
   volatile boolean shutdown = false;
 
@@ -124,9 +126,6 @@ public class BGFXEngine {
         throw new RuntimeException("Error initializing bgfx renderer");
       }
       this.format = init.resolution().formatColor();
-
-      // Create a framebuffer for the Alt window
-      createFrameBufferAlt();
     }
 
     this.renderer = bgfx_get_renderer_type();
@@ -207,11 +206,21 @@ public class BGFXEngine {
         this.glx.ui.redraw();
       }
 
-      // Alt window size changed, dispose and re-create backing framebuffer
-      if (this.resizeFramebufferAlt.getAndSet(false)) {
-        createFrameBufferAlt();
-        this.glx.ui.resizeAlt();
-        this.glx.ui.redrawAlt();
+      if (this.altWindowReady) {
+        if (this.destroyFramebufferAlt.getAndSet(false)) {
+          destroyFrameBufferAlt();
+          bgfx_frame(BGFX_FRAME_NONE);
+          this.altWindowReady = false;
+
+          // Signal to the main thread to destroy the window
+          this.glx.windowEngine.showAltWindow(false);
+
+        } else if (this.resizeFramebufferAlt.getAndSet(false)) {
+          // Alt window size changed, dispose and re-create backing framebuffer
+          createFrameBufferAlt();
+          this.glx.ui.resizeAlt();
+          this.glx.ui.redrawAlt();
+        }
       }
 
       // Resize the UI if it changed (Main window)
@@ -284,6 +293,10 @@ public class BGFXEngine {
     GLX.log("Disposing BGFXEngine...");
     destroyFrameBufferAlt();
     _disposeQueue();
+
+    // Ensure swap-chain / resources freed??
+    bgfx_frame(BGFX_FRAME_NONE);
+
     bgfx_shutdown();
   }
 
